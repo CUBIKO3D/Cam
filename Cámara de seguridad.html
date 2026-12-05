@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cámara de seguridad</title>
+<style>
+:root{--bg:#f4f5f7;--fg:#14171c;--card:#fff;--mut:#667085;--ac:#2563eb;--ok:#16a34a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1116;--fg:#eef1f5;--card:#181c23;--mut:#9aa4b2;--ac:#3b82f6;--ok:#22c55e}}
+:root[data-theme="dark"]{--bg:#0e1116;--fg:#eef1f5;--card:#181c23;--mut:#9aa4b2;--ac:#3b82f6;--ok:#22c55e}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--fg);font:16px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px}
+h1{font-size:22px;margin:8px 0 4px}
+p{color:var(--mut);margin:4px 0 16px}
+button{font:inherit;font-weight:600;border:0;border-radius:14px;padding:16px;width:100%;background:var(--ac);color:#fff;margin-bottom:12px}
+button.sec{background:var(--card);color:var(--fg);border:1px solid var(--mut)}
+video{width:100%;background:#000;border-radius:14px;max-height:70vh}
+.code{font-size:44px;font-weight:700;letter-spacing:8px;text-align:center;background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
+input{font:inherit;font-size:32px;text-align:center;letter-spacing:8px;width:100%;padding:14px;border-radius:14px;border:1px solid var(--mut);background:var(--card);color:var(--fg);margin-bottom:12px}
+.st{display:flex;align-items:center;gap:8px;margin:10px 0;color:var(--mut)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mut)}
+.dot.ok{background:var(--ok)}
+.hide{display:none}
+</style>
+</head>
+<body>
+<main>
+  <section id="home">
+    <h1>Cámara de seguridad</h1>
+    <p>Sin límite de tiempo. Abre esta misma página en los dos dispositivos con tu cuenta de Claude.</p>
+    <button id="bCam">📷 Usar este dispositivo como cámara</button>
+    <button id="bView" class="sec">📱 Ver una cámara</button>
+  </section>
+
+  <section id="cam" class="hide">
+    <h1>Cámara</h1>
+    <p>En el otro dispositivo elige «Ver una cámara» e introduce este código.</p>
+    <div class="code" id="code">----</div>
+    <video id="pv" autoplay muted playsinline></video>
+    <div class="st"><span class="dot" id="cd"></span><span id="ct">Iniciando cámara…</span></div>
+    <button class="sec" id="flip">🔄 Cambiar cámara (frontal/trasera)</button>
+    <p>Deja el dispositivo enchufado y esta pantalla abierta.</p>
+  </section>
+
+  <section id="view" class="hide">
+    <h1>Visor</h1>
+    <div id="enter">
+      <p>Introduce el código que aparece en la cámara.</p>
+      <input id="inp" inputmode="numeric" maxlength="4" placeholder="0000" autocomplete="off">
+      <button id="go">Conectar</button>
+    </div>
+    <video id="rv" autoplay muted playsinline class="hide"></video>
+    <div class="st"><span class="dot" id="vd"></span><span id="vt">Sin conexión</span></div>
+    <button class="sec hide" id="snd">🔊 Activar sonido</button>
+    <button class="sec hide" id="fs">⛶ Pantalla completa</button>
+    <button class="sec hide" id="re">↻ Reconectar</button>
+  </section>
+</main>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var ICE={iceServers:[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"}]};
+var me=Math.random().toString(36).slice(2,10), room=null, code="";
+function show(id){["home","cam","view"].forEach(function(s){$(s).classList.toggle("hide",s!==id)})}
+function send(d){d.code=code;d.from=me;if(room)room.emit("sig",d).catch(function(){})}
+
+claude.use("room").then(function(r){
+  room=r;
+  if(!room){$("bCam").disabled=$("bView").disabled=true;
+    document.querySelector("#home p").textContent="Esta página necesita abrirse con tu cuenta de Claude (inicia sesión en este dispositivo).";return}
+  room.on("sig",function(m){
+    if(m.sameTab||!m.data||m.data.code!==code||m.data.from===me)return;
+    if(m.data.to&&m.data.to!==me)return;
+    onSig(m.data);
+  });
+}).catch(function(){room=null});
+
+/* ---------- CÁMARA ---------- */
+var stream=null,pcs={},facing="environment",wake=null;
+function setCam(ok,t){$("cd").className="dot"+(ok?" ok":"");$("ct").textContent=t}
+async function startCam(){
+  code=String(Math.floor(1000+Math.random()*9000));
+  $("code").textContent=code;show("cam");
+  await getStream();
+  try{wake=await navigator.wakeLock.request("screen")}catch(e){}
+  document.addEventListener("visibilitychange",async function(){
+    if(document.visibilityState==="visible"&&stream){try{wake=await navigator.wakeLock.request("screen")}catch(e){}}
+  });
+}
+async function getStream(){
+  try{
+    if(stream)stream.getTracks().forEach(function(t){t.stop()});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:true});
+    $("pv").srcObject=stream;setCam(true,"Cámara lista. Esperando visor…");
+    Object.keys(pcs).forEach(function(k){
+      var p=pcs[k];p.getSenders().forEach(function(s){
+        var t=stream.getTracks().find(function(x){return x.kind===(s.track&&s.track.kind)});if(t)s.replaceTrack(t)})});
+  }catch(e){
+    try{stream=await navigator.mediaDevices.getUserMedia({video:true});$("pv").srcObject=stream;setCam(true,"Cámara lista (sin audio).")}
+    catch(e2){setCam(false,"No se pudo acceder a la cámara. Revisa los permisos de Safari.")}
+  }
+}
+async function camSig(d){
+  if(d.type==="hello"){
+    if(!stream)return;
+    if(pcs[d.from])pcs[d.from].close();
+    var pc=new RTCPeerConnection(ICE);pcs[d.from]=pc;
+    stream.getTracks().forEach(function(t){pc.addTrack(t,stream)});
+    pc.onicecandidate=function(e){if(e.candidate)send({type:"ice",to:d.from,c:e.candidate})};
+    pc.onconnectionstatechange=function(){
+      var n=Object.keys(pcs).filter(function(k){return pcs[k].connectionState==="connected"}).length;
+      setCam(n>0,n>0?"Transmitiendo a "+n+" visor"+(n>1?"es":""):"Esperando visor…");
+    };
+    var o=await pc.createOffer();await pc.setLocalDescription(o);
+    send({type:"offer",to:d.from,sdp:pc.localDescription});
+  }else if(d.type==="answer"&&pcs[d.from]){
+    await pcs[d.from].setRemoteDescription(d.sdp);
+  }else if(d.type==="ice"&&pcs[d.from]){
+    try{await pcs[d.from].addIceCandidate(d.c)}catch(e){}
+  }
+}
+
+/* ---------- VISOR ---------- */
+var vpc=null,camId=null,pend=[];
+function setV(ok,t){$("vd").className="dot"+(ok?" ok":"");$("vt").textContent=t}
+function connect(){
+  var v=$("inp").value.trim();if(v.length!==4)return;
+  code=v;camId=null;pend=[];
+  if(vpc)vpc.close();
+  vpc=new RTCPeerConnection(ICE);
+  vpc.ontrack=function(e){
+    var rv=$("rv");rv.srcObject=e.streams[0];rv.classList.remove("hide");
+    ["snd","fs","re"].forEach(function(i){$(i).classList.remove("hide")});
+    $("enter").classList.add("hide");rv.play().catch(function(){});
+  };
+  vpc.onicecandidate=function(e){if(e.candidate&&camId)send({type:"ice",to:camId,c:e.candidate})};
+  vpc.onconnectionstatechange=function(){
+    var s=vpc.connectionState;
+    setV(s==="connected",s==="connected"?"En directo":s==="failed"||s==="disconnected"?"Conexión perdida. Pulsa Reconectar.":"Conectando…");
+    if(s==="failed"||s==="disconnected")$("re").classList.remove("hide");
+  };
+  setV(false,"Buscando cámara "+code+"…");
+  send({type:"hello"});
+  setTimeout(function(){if(!camId)setV(false,"No encuentro esa cámara. ¿Código correcto y cámara abierta?")},8000);
+}
+async function viewSig(d){
+  if(d.type==="offer"){
+    camId=d.from;
+    await vpc.setRemoteDescription(d.sdp);
+    var a=await vpc.createAnswer();await vpc.setLocalDescription(a);
+    send({type:"answer",to:camId,sdp:vpc.localDescription});
+    pend.forEach(function(c){vpc.addIceCandidate(c).catch(function(){})});pend=[];
+  }else if(d.type==="ice"){
+    if(vpc.remoteDescription)vpc.addIceCandidate(d.c).catch(function(){});else pend.push(d.c);
+  }
+}
+var mode="";
+function onSig(d){(mode==="cam"?camSig:mode==="view"?viewSig:function(){})(d)}
+
+$("bCam").onclick=function(){mode="cam";startCam()};
+$("bView").onclick=function(){mode="view";show("view")};
+$("go").onclick=connect;
+$("re").onclick=connect;
+$("flip").onclick=function(){facing=facing==="environment"?"user":"environment";getStream()};
+$("snd").onclick=function(){var r=$("rv");r.muted=!r.muted;$("snd").textContent=r.muted?"🔊 Activar sonido":"🔇 Silenciar"};
+$("fs").onclick=function(){var r=$("rv");(r.requestFullscreen||r.webkitEnterFullscreen||function(){}).call(r)};
+})();
+</script>
+</body>
+</html>
